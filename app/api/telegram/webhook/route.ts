@@ -1,14 +1,20 @@
-import axios from "axios";
-import { NextRequest, NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 
-import { Config } from "@/config";
-import { sendTelegramMessage } from "@/lib";
+import {
+  getTelegramRelaySecret,
+  getTelegramRelayUrl,
+} from "@/config/telegram-server";
+import {
+  answerTelegramCallbackQuery,
+  matchesTelegramSecret,
+  sendTelegramMessage,
+} from "@/lib/telegram";
 
 import { MAIN_MENU_KEYBOARD, BACK_KEYBOARD } from "./config";
 import {
-  TelegramUpdate,
-  TelegramMessage,
-  TelegramCallbackQuery,
+  telegramUpdateSchema,
+  type TelegramMessage,
+  type TelegramCallbackQuery,
 } from "./types";
 
 const handleStartCommand = (chatId: number) =>
@@ -83,12 +89,6 @@ const handleMainMenuCallback = (chatId: number) =>
     text: `🐹 Главное меню — выбери, что тебя интересует:`,
   });
 
-const answerCallbackQuery = (callbackQueryId: string) =>
-  axios.post(
-    `https://api.telegram.org/bot${Config.botToken!}/answerCallbackQuery`,
-    { callback_query_id: callbackQueryId }
-  );
-
 const processMessage = async (message: TelegramMessage) => {
   const chatId = message.chat.id;
   const text = message.text?.trim();
@@ -120,7 +120,7 @@ const processCallbackQuery = async (callbackQuery: TelegramCallbackQuery) => {
   const chatId = callbackQuery.message?.chat.id;
   if (!chatId) return;
 
-  await answerCallbackQuery(callbackQuery.id);
+  await answerTelegramCallbackQuery(callbackQuery.id);
 
   switch (callbackQuery.data) {
     case "hours":
@@ -141,24 +141,35 @@ const processCallbackQuery = async (callbackQuery: TelegramCallbackQuery) => {
   }
 };
 
-export async function POST(request: NextRequest) {
+export const POST = async (request: NextRequest) => {
+  const secret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+  if (secret || getTelegramRelayUrl() || getTelegramRelaySecret()) {
+    if (!secret || !/^[A-Za-z0-9_-]{1,256}$/.test(secret))
+      return NextResponse.json({ ok: false }, { status: 503 });
+    if (
+      !matchesTelegramSecret(
+        request.headers.get("x-telegram-bot-api-secret-token"),
+        secret
+      )
+    )
+      return NextResponse.json({ ok: false }, { status: 401 });
+  }
+
+  const parsed = telegramUpdateSchema.safeParse(
+    await request.json().catch(() => null)
+  );
+  if (!parsed.success) return NextResponse.json({ ok: false }, { status: 400 });
+
+  const { message, callback_query: callbackQuery } = parsed.data;
   try {
-    const body: TelegramUpdate = await request.json();
-
-    if (body.message) {
-      await processMessage(body.message);
-    }
-
-    if (body.callback_query) {
-      await processCallbackQuery(body.callback_query);
-    }
-
+    if (message) await processMessage(message);
+    if (callbackQuery) await processCallbackQuery(callbackQuery);
     return NextResponse.json({ ok: true }, { status: 200 });
-  } catch (error) {
-    console.error("Ошибка обработки Telegram webhook:", error);
+  } catch {
+    console.error("Ошибка обработки Telegram webhook");
     return NextResponse.json({ ok: false }, { status: 200 });
   }
-}
+};
 
 export async function GET() {
   return NextResponse.json({

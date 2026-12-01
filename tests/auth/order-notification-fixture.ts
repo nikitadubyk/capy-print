@@ -44,9 +44,6 @@ export const installNotificationEnv = (
 ) => {
   const values: Record<string, string | undefined> = {
     TELEGRAM_BOT_TOKEN: "test-bot-token",
-    TELEGRAM_RELAY_URL: undefined,
-    TELEGRAM_RELAY_SECRET: undefined,
-    TELEGRAM_WEBHOOK_SECRET: undefined,
     ADMIN_GROUP_CHAT_ID: "-100123",
     VK_GROUP_ID: "123",
     VK_GROUP_TOKEN: "test-community-token",

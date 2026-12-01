@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import dayjs from "dayjs";
 import { Urgency, PaperSizeTitle, type Order } from "@/types";
 import { getVkAdminPeerIds } from "@/config/vk-server";
-import { getTelegramDeliveryConfig } from "@/config/telegram-server";
 import { getFirstOrderStaffReminder } from "@/config/first-order";
 import { getLoyaltyProgressText } from "./order-discounts";
 import { getCustomerContact } from "./customer";
@@ -92,18 +91,17 @@ const sendTelegramOrderNotification = async (
   order: Order,
   chatId: string | number | undefined
 ): Promise<NotificationResult> => {
-  const config = getTelegramDeliveryConfig();
-  if (!chatId || !config) {
+  if (!chatId || !process.env.TELEGRAM_BOT_TOKEN?.trim()) {
     console.error("Не настроено уведомление сотрудникам Telegram", {
       orderId: order.id,
       code: "config",
     });
     return "unconfigured";
   }
-  return (await sendTelegramMessage(
-    { chatId, text: formatOrderNotification(order, "telegram") },
-    config
-  ))
+  return (await sendTelegramMessage({
+    chatId,
+    text: formatOrderNotification(order, "telegram"),
+  }))
     ? "sent"
     : "failed";
 };

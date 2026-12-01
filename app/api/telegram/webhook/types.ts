@@ -1,22 +1,34 @@
-import { z } from "zod";
+export interface TelegramUser {
+  id: number;
+  is_bot: boolean;
+  username?: string;
+  first_name: string;
+  last_name?: string;
+  language_code?: string;
+}
 
-const chat = z.object({ id: z.int() });
+export interface TelegramChat {
+  id: number;
+  type: "private" | "group" | "supergroup" | "channel";
+}
 
-const message = z.object({
-  chat,
-  text: z.string().optional(),
-});
+export interface TelegramMessage {
+  date: number;
+  text?: string;
+  message_id: number;
+  chat: TelegramChat;
+  from?: TelegramUser;
+}
 
-const callbackQuery = z.object({
-  id: z.string().min(1),
-  data: z.string().optional(),
-  message: z.object({ chat }).optional(),
-});
+export interface TelegramCallbackQuery {
+  id: string;
+  data?: string;
+  from: TelegramUser;
+  message?: TelegramMessage;
+}
 
-export const telegramUpdateSchema = z.object({
-  message: message.optional(),
-  callback_query: callbackQuery.optional(),
-});
-
-export type TelegramMessage = z.infer<typeof message>;
-export type TelegramCallbackQuery = z.infer<typeof callbackQuery>;
+export interface TelegramUpdate {
+  update_id: number;
+  message?: TelegramMessage;
+  callback_query?: TelegramCallbackQuery;
+}

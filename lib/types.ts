@@ -1,5 +1,4 @@
 import type { OrderStatus } from "@/app/generated/prisma/enums";
-import type { TelegramSendMessageParams } from "./telegram-relay";
 
 export interface StatusNotificationIdentity {
   provider: "TELEGRAM" | "VK";
@@ -29,11 +28,23 @@ export interface StaffNotificationResult {
   vk: { peerId: number; result: NotificationResult }[];
 }
 
-export type SendMessageParams = Pick<TelegramSendMessageParams, "text"> & {
-  chatId: TelegramSendMessageParams["chat_id"];
-  replyMarkup?: TelegramSendMessageParams["reply_markup"];
-  parseMode?: TelegramSendMessageParams["parse_mode"];
-};
+export interface ReplyMarkup {
+  inline_keyboard?: Array<
+    Array<{
+      text: string;
+      callback_data?: string;
+      url?: string;
+      web_app?: { url: string };
+    }>
+  >;
+}
+
+export interface SendMessageParams {
+  text: string;
+  chatId: string | number;
+  replyMarkup?: ReplyMarkup;
+  parseMode?: "HTML" | "Markdown" | "MarkdownV2";
+}
 
 export interface TelegramResponse<T = unknown> {
   ok: boolean;

@@ -10,6 +10,7 @@ import {
   logVkMessaging,
 } from "./vk-diagnostics";
 import { sendTelegramMessage } from "./telegram";
+import { sendNtfyOrderNotification } from "./ntfy";
 import {
   getVkMessagingConfig,
   sendVkPeerMessage,
@@ -156,8 +157,8 @@ export const sendOrderNotification = async (
       field: "VK_ADMIN_PEER_IDS",
     });
   const message = formatOrderNotification(order, "vk");
-  // Start all channels together; a Telegram timeout or one failed VK peer cannot block the others.
-  const [telegram, vk] = await Promise.all([
+  // Start all channels together so they can deliver independently.
+  const [telegram, vk, ntfy] = await Promise.all([
     sendTelegramOrderNotification(order, chatId),
     Promise.all(
       (peers ?? []).map(async (peerId) => ({
@@ -165,6 +166,7 @@ export const sendOrderNotification = async (
         result: await sendVkOrderNotification(order, peerId, message),
       }))
     ),
+    sendNtfyOrderNotification(order),
   ]);
-  return { telegram, vk };
+  return { telegram, vk, ntfy };
 };

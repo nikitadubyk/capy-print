@@ -2,16 +2,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import axios from "axios";
 import { getVkAdminPeerIds } from "@/config/vk-server";
+import { sendNtfyOrderNotification } from "@/lib/ntfy";
 import { sendTelegramMessage } from "@/lib/telegram";
 import {
   sendOrderNotification,
   formatOrderNotification,
   vkStaffNotificationRandomId,
 } from "@/lib/order-notifications";
+import { Urgency } from "@/types";
 import {
   notificationOrder as order,
   installNotificationEnv,
 } from "./order-notification-fixture";
+
+const ntfyUrl = "https://ntfy.sh/test-orders-topic";
 
 test("VK staff destinations are full peer IDs, trim whitespace and remove duplicates", (t) => {
   installNotificationEnv(t, {
@@ -53,8 +57,12 @@ test("one template preserves every order field, file URL and customer link for V
   assert.doesNotMatch(vk, /<a href=/);
 });
 
-test("new orders always reach Telegram and all configured VK peers without customer consent lookup", async (t) => {
-  installNotificationEnv(t, { VK_ADMIN_PEER_IDS: "42,43,42" });
+test("new orders reach Telegram, the configured VK peers and ntfy independently of customer consent", async (t) => {
+  installNotificationEnv(t, {
+    VK_ADMIN_PEER_IDS: "42,43,42",
+    NTFY_URL: ntfyUrl,
+    NTFY_TOKEN: "test-ntfy-token",
+  });
   const send = t.mock.method(axios, "post", async (url: string) => ({
     data: url.includes("api.telegram.org") ? { ok: true } : { response: 901 },
   }));
@@ -74,14 +82,16 @@ test("new orders always reach Telegram and all configured VK peers without custo
       { peerId: 42, result: "sent" },
       { peerId: 43, result: "sent" },
     ],
+    ntfy: "sent",
   });
-  assert.equal(send.mock.callCount(), 3);
-  const [telegram, ...vk] = send.mock.calls.map(
+  assert.equal(send.mock.callCount(), 4);
+  const [telegram, firstVk, secondVk, ntfy] = send.mock.calls.map(
     (call) => call.arguments as unknown as [string, any, any]
   );
   assert.equal(telegram[1].parse_mode, "HTML");
   assert.equal(telegram[2].timeout, 10_000);
   assert.equal(telegram[1].text, formatOrderNotification(order));
+  const vk = [firstVk, secondVk];
   for (let index = 0; index < vk.length; index++) {
     assert.match(vk[index][0], /messages.send$/);
     const params = vk[index][1] as URLSearchParams;
@@ -97,14 +107,64 @@ test("new orders always reach Telegram and all configured VK peers without custo
       "Bearer test-community-token"
     );
   }
+  assert.deepEqual(ntfy, [
+    ntfyUrl,
+    "Новый заказ №62 · Срочно\n1 файл к печати",
+    {
+      timeout: 5_000,
+      maxRedirects: 0,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "X-Title": "Capy Print",
+        Authorization: "Bearer test-ntfy-token",
+      },
+    },
+  ]);
 });
 
-test("a pending/failing Telegram request does not delay starting either VK delivery", async (t) => {
-  installNotificationEnv(t);
+test("ntfy shows urgency and combines the file count across print sets", async (t) => {
+  installNotificationEnv(t, { NTFY_URL: ntfyUrl });
+  const send = t.mock.method(axios, "post", async () => ({
+    data: { event: "message" },
+  }));
+  const firstJob = order.printJobs[0];
+  const scheduled = {
+    ...order,
+    urgency: Urgency.SCHEDULED,
+    deadlineAt: "2026-10-09T11:30:00Z",
+    printJobs: [
+      firstJob,
+      {
+        ...firstJob,
+        id: 2,
+        files: Array.from({ length: 4 }, (_, index) => ({
+          ...firstJob.files[0],
+          id: index + 2,
+        })),
+      },
+    ],
+  };
+  assert.equal(await sendNtfyOrderNotification(scheduled), "sent");
+  assert.equal(
+    await sendNtfyOrderNotification({ ...scheduled, urgency: Urgency.ASAP }),
+    "sent"
+  );
+  assert.deepEqual(
+    send.mock.calls.map((call) => call.arguments[1]),
+    [
+      "Новый заказ №62 · Запланирован\n5 файлов к печати",
+      "Новый заказ №62 · Срочно\n5 файлов к печати",
+    ]
+  );
+});
+
+test("a pending/failing Telegram request does not delay starting VK or ntfy delivery", async (t) => {
+  installNotificationEnv(t, { NTFY_URL: ntfyUrl });
   const telegram = Promise.withResolvers<void>();
   let deliveredVk = 0;
+  let deliveredNtfy = 0;
   const log = t.mock.method(console, "error", () => {});
-  t.mock.method(axios, "post", async (url: string) => {
+  const send = t.mock.method(axios, "post", async (url: string) => {
     if (url.includes("api.telegram.org")) {
       await telegram.promise;
       throw new axios.AxiosError(
@@ -112,11 +172,16 @@ test("a pending/failing Telegram request does not delay starting either VK deliv
         "ENOTFOUND"
       );
     }
+    if (url === ntfyUrl) {
+      deliveredNtfy++;
+      return { data: { event: "message" } };
+    }
     deliveredVk++;
     return { data: { response: 901 } };
   });
   const pending = sendOrderNotification(order);
   assert.equal(deliveredVk, 2);
+  assert.equal(deliveredNtfy, 1);
   telegram.resolve();
   assert.deepEqual(await pending, {
     telegram: "failed",
@@ -124,7 +189,10 @@ test("a pending/failing Telegram request does not delay starting either VK deliv
       { peerId: 42, result: "sent" },
       { peerId: 43, result: "sent" },
     ],
+    ntfy: "sent",
   });
+  const ntfy = send.mock.calls.find((call) => call.arguments[0] === ntfyUrl);
+  assert.equal(ntfy?.arguments[2]?.headers?.Authorization, undefined);
   const diagnostics = log.mock.calls[0].arguments[1];
   assert.deepEqual(diagnostics, {
     status: null,
@@ -154,6 +222,7 @@ test("one denied VK peer cannot cancel Telegram or another VK peer; IDs remain s
       { peerId: 42, result: "failed" },
       { peerId: 43, result: "sent" },
     ],
+    ntfy: "skipped",
   });
   const failure = JSON.parse(log.mock.calls[0].arguments[1]);
   assert.equal(failure.event, "staff.failed");
@@ -185,6 +254,7 @@ test("invalid/unset VK configuration leaves Telegram delivery working; missing T
   assert.deepEqual(await sendOrderNotification(order), {
     telegram: "sent",
     vk: [],
+    ntfy: "skipped",
   });
   assert.equal(send.mock.callCount(), 1);
   process.env.VK_ADMIN_PEER_IDS = "42,43";
@@ -195,6 +265,7 @@ test("invalid/unset VK configuration leaves Telegram delivery working; missing T
       { peerId: 42, result: "unconfigured" },
       { peerId: 43, result: "unconfigured" },
     ],
+    ntfy: "skipped",
   });
   assert.equal(send.mock.callCount(), 2);
   process.env.VK_GROUP_TOKEN = "test-community-token";
@@ -205,12 +276,51 @@ test("invalid/unset VK configuration leaves Telegram delivery working; missing T
       { peerId: 42, result: "sent" },
       { peerId: 43, result: "sent" },
     ],
+    ntfy: "skipped",
   });
   process.env.VK_ADMIN_PEER_IDS = "";
   assert.deepEqual(await sendOrderNotification(order), {
     telegram: "unconfigured",
     vk: [],
+    ntfy: "skipped",
   });
+});
+
+test("invalid ntfy topic URLs are skipped before transport with no URL or credentials in logs", async (t) => {
+  installNotificationEnv(t, {
+    VK_ADMIN_PEER_IDS: "",
+    NTFY_TOKEN: "test-ntfy-token",
+  });
+  const log = t.mock.method(console, "error", () => {});
+  const send = t.mock.method(axios, "post", async () => ({
+    data: { ok: true },
+  }));
+  for (const url of [
+    "invalid-topic-url",
+    "http://ntfy.sh/private-topic",
+    "https://ntfy.sh.example.test/private-topic",
+    "https://user:password@ntfy.sh/private-topic",
+    "https://ntfy.sh/private-topic/json",
+    "https://ntfy.sh/private-topic?auth=private-value",
+  ]) {
+    process.env.NTFY_URL = url;
+    assert.deepEqual(await sendOrderNotification(order), {
+      telegram: "sent",
+      vk: [],
+      ntfy: "unconfigured",
+    });
+  }
+  assert.equal(send.mock.callCount(), 6);
+  assert.ok(
+    send.mock.calls.every((call) =>
+      String(call.arguments[0]).startsWith("https://api.telegram.org/")
+    )
+  );
+  assert.equal(log.mock.callCount(), 6);
+  assert.doesNotMatch(
+    JSON.stringify(log.mock.calls),
+    /private-topic|private-value|test-ntfy-token|password|invalid-topic-url/
+  );
 });
 
 test("Telegram diagnostics distinguish safe API failures and retain neither credentials nor raw descriptions", async (t) => {

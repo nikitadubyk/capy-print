@@ -48,6 +48,8 @@ export const installNotificationEnv = (
     VK_GROUP_ID: "123",
     VK_GROUP_TOKEN: "test-community-token",
     VK_ADMIN_PEER_IDS: "42,43",
+    NTFY_URL: undefined,
+    NTFY_TOKEN: undefined,
     ...overrides,
   };
   const previous = Object.fromEntries(

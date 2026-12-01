@@ -26,6 +26,7 @@ export type NotificationResult =
 export interface StaffNotificationResult {
   telegram: NotificationResult;
   vk: { peerId: number; result: NotificationResult }[];
+  ntfy: NotificationResult;
 }
 
 export interface ReplyMarkup {

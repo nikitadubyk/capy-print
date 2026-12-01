@@ -9,7 +9,11 @@ import {
 } from "./order-notification-fixture";
 
 test("order creation persists before delivery and remains successful when any/all notification channels fail", async (t) => {
-  installNotificationEnv(t);
+  const ntfyUrl = "https://ntfy.sh/test-orders-topic";
+  installNotificationEnv(t, {
+    NTFY_URL: ntfyUrl,
+    NTFY_TOKEN: "test-ntfy-token",
+  });
   installDatabaseStub(t);
   const { prisma } = await import("@/lib/prisma");
   t.mock.method(prisma, "$transaction", async (callback: any) =>
@@ -17,7 +21,7 @@ test("order creation persists before delivery and remains successful when any/al
   );
   t.mock.method(prisma.order, "findFirst", async () => null);
   const { POST } = await import("@/app/api/orders/route");
-  t.mock.method(console, "error", () => {});
+  const log = t.mock.method(console, "error", () => {});
   const user = { ...notificationOrder.user, role: "USER" as const };
   t.mock.method(prisma.session, "findFirst", async () => ({
     identity: { provider: "VK", externalUserId: "516072459", user },
@@ -29,14 +33,28 @@ test("order creation persists before delivery and remains successful when any/al
     return { ...notificationOrder, user };
   });
   const peers: string[] = [];
-  let failVk = false;
+  let ntfyAttempts = 0;
+  let failures = { telegram: false, vk: false, ntfy: false };
   t.mock.method(axios, "post", async (url: string, params: unknown) => {
     assert.ok(saved > 0);
-    if (url.includes("api.telegram.org"))
-      throw new axios.AxiosError("mock network failure", "ECONNRESET");
+    if (url.includes("api.telegram.org")) {
+      if (failures.telegram)
+        throw new axios.AxiosError("mock network failure", "ECONNRESET");
+      return { data: { ok: true } };
+    }
+    if (url === ntfyUrl) {
+      ntfyAttempts++;
+      assert.equal(params, "Новый заказ №62 · Срочно\n1 файл к печати");
+      if (failures.ntfy)
+        throw new axios.AxiosError(
+          `${ntfyUrl} test-ntfy-token`,
+          "ECONNABORTED"
+        );
+      return { data: { event: "message" } };
+    }
     peers.push((params as URLSearchParams).get("peer_id")!);
     return {
-      data: failVk ? { error: { error_code: 901 } } : { response: 901 },
+      data: failures.vk ? { error: { error_code: 901 } } : { response: 901 },
     };
   });
   const request = () =>
@@ -50,14 +68,36 @@ test("order creation persists before delivery and remains successful when any/al
         urgency: "ASAP",
         printJobs: notificationOrder.printJobs,
         vkAdminPeerIds: [999],
+        ntfyUrl: "https://ntfy.sh/client-supplied-topic",
       }),
     });
-  for (const failure of [false, true]) {
-    failVk = failure;
+  for (const scenario of [
+    { telegram: false, vk: false, ntfy: true },
+    { telegram: true, vk: false, ntfy: false },
+    { telegram: true, vk: true, ntfy: true },
+  ]) {
+    failures = scenario;
     const response = await POST(request());
     assert.equal(response.status, 201);
-    assert.equal((await response.json()).id, 62);
+    const body = await response.text();
+    assert.equal(JSON.parse(body).id, 62);
+    assert.doesNotMatch(body, /test-orders-topic|test-ntfy-token/);
   }
-  assert.equal(saved, 2);
-  assert.deepEqual(peers, ["42", "43", "42", "43"]); // Client input cannot choose staff recipients.
+  assert.equal(saved, 3);
+  assert.equal(ntfyAttempts, 3);
+  assert.deepEqual(peers, ["42", "43", "42", "43", "42", "43"]); // Client input cannot choose staff recipients.
+  const ntfyFailures = log.mock.calls.filter((call) =>
+    String(call.arguments[0]).startsWith("[Capy Print][ntfy]")
+  );
+  assert.deepEqual(
+    ntfyFailures.map((call) => call.arguments[1]),
+    [
+      { orderId: 62, status: null, code: "ECONNABORTED" },
+      { orderId: 62, status: null, code: "ECONNABORTED" },
+    ]
+  );
+  assert.doesNotMatch(
+    JSON.stringify(log.mock.calls),
+    /test-orders-topic|test-ntfy-token/
+  );
 });

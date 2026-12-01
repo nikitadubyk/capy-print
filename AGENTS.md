@@ -50,7 +50,7 @@ Capy Print — приложение копицентра для заказа п�
 | `app/api/auth/verify/route.ts`                                                              | Диагностическая проверка launch data без выдачи сессии                                                                  |
 | `tests/auth/`                                                                               | Подписи, сессии, доступ к API/загрузке и SQL-миграция в PostgreSQL WASM в памяти                                        |
 | `lib/telegram.ts`                                                                           | Telegram transport, таймаут и безопасные коды ошибок                                                                    |
-| `lib/order-notifications.ts`                                                                | Общий текст нового заказа и независимая отправка сотрудникам Telegram/VK                                                |
+| `lib/order-notifications.ts`, `lib/ntfy.ts`                                                 | Новые заказы для сотрудников через Telegram, VK и опциональный push ntfy.sh со сводкой заказа                           |
 | `lib/vk.ts`, `lib/notifications.ts`, `lib/vk-diagnostics.ts`                                | VK transport, проверка разрешения, уведомления о статусе и безопасные серверные JSON-логи причин пропуска/сбоя          |
 | `app/api/vk/messages/permission/route.ts`                                                   | GET разрешения и POST выбора сообщений текущей VK identity; без токена в ответе                                         |
 | `components/vk-messages-permission.tsx`                                                     | Единый диалог VK после входа; согласие/отказ сохраняются на сервере                                                     |
@@ -99,6 +99,8 @@ Capy Print — приложение копицентра для заказа п�
 Текущие env: `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, `ADMIN_GROUP_CHAT_ID`, `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_PUBLIC_BASE_URL`, `NEXT_PUBLIC_BASE_URL`, `NEXT_PUBLIC_MINI_APP_URL`. Для серверной проверки VK: `VK_APP_ID`, `VK_APP_SECRET` (защищённый ключ приложения). Для сообщений VK: `VK_GROUP_ID`, `VK_GROUP_TOKEN` (серверный токен сообщества с правом messages), `VK_ADMIN_PEER_IDS` (служебные получатели новых заказов через запятую, только сервер). Контракт авторизации: [документация](docs/vk-mini-apps-ui-ux/authentication.md). Подключение базы определено также в `prisma.config.ts`.
 
 Не выводите значения токенов, URL базы с паролем, полные `.env` или сырые данные авторизации в логи и ответы. `.env*` игнорируются Git. Только публичные настройки получают префикс `NEXT_PUBLIC_`.
+
+Для уведомлений сотрудникам через ntfy используется серверный `NTFY_URL` с полным HTTPS-адресом темы на `ntfy.sh`. Пустой URL отключает канал. Для темы с ограниченным доступом настройте `NTFY_TOKEN` с правом публикации. Push содержит номер, срочность и общее количество файлов к печати.
 
 ## Правила изменения кода
 
